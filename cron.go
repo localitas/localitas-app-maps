@@ -10,6 +10,8 @@ var cronSpec = client.CronSpec{
 	Jobs: []client.CronJob{
 		{
 			ID:          "cron:maps:poi-import",
+			Name:        "import-places",
+			Tags:        []string{"import"},
 			Path:        "/api/poi/import",
 			Method:      "POST",
 			Schedule:    "0 3 * * 0",
