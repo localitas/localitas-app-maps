@@ -134,7 +134,10 @@ func (h *handler) handlePOIImport(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return POIImportResult{}, err
 		}
-		count, _ := h.app.Store.BulkInsertPOIs(ctx, pois)
+		count, err := h.app.Store.BulkInsertPOIs(ctx, pois)
+		if err != nil {
+			return POIImportResult{}, fmt.Errorf("keep the %d places fetched: %w", len(pois), err)
+		}
 		return POIImportResult{Imported: count, Total: h.app.Store.GetPOICount(ctx)}, nil
 	}
 
