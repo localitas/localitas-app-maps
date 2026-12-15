@@ -72,9 +72,23 @@ func (a *App) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /{$}", a.handleIndex)
 	mux.HandleFunc("GET /swagger.json", HandleSwagger)
 	mux.HandleFunc("GET /help.md", handleHelpMarkdown)
-	mux.HandleFunc("GET /api/geocode", h.handleGeocode)
-	mux.HandleFunc("GET /api/directions", h.handleDirections)
-	mux.HandleFunc("GET /api/poi/search", h.handlePOISearch)
-	mux.HandleFunc("GET /api/poi/autocomplete", h.handlePOIAutocomplete)
-	mux.HandleFunc("POST /api/poi/import", h.handlePOIImport)
+	// Every route that does work answers a caller core vouches for: lookups
+	// a verified person; the import, which fetches from OpenStreetMap and
+	// writes the places every person reads, core's nightly job or a person
+	// with write scope.
+	user := func(pattern string, handler http.HandlerFunc) {
+		mux.Handle(pattern, client.AuthMiddleware(handler))
+	}
+	user("GET /api/geocode", h.handleGeocode)
+	user("GET /api/directions", h.handleDirections)
+	user("GET /api/poi/search", h.handlePOISearch)
+	user("GET /api/poi/autocomplete", h.handlePOIAutocomplete)
+	importAsWriter := client.AuthMiddleware(client.RequireScopeFunc(client.ScopeWrite, h.handlePOIImport))
+	mux.HandleFunc("POST /api/poi/import", func(w http.ResponseWriter, r *http.Request) {
+		if client.IsSystemRequest(r) {
+			h.handlePOIImport(w, r)
+			return
+		}
+		importAsWriter.ServeHTTP(w, r)
+	})
 }
