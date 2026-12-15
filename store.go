@@ -2,11 +2,11 @@ package maps
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
-	"encoding/hex"
 	"fmt"
 	"time"
+
+	"github.com/oklog/ulid/v2"
 )
 
 const DatabaseName = "maps"
@@ -97,9 +97,5 @@ func (s *Store) GetPOICount(ctx context.Context) int {
 }
 
 func newPOIID() string {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return fmt.Sprintf("%d", time.Now().UTC().UnixNano())
-	}
-	return hex.EncodeToString(b[:])
+	return ulid.Make().String()
 }

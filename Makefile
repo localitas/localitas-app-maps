@@ -36,7 +36,7 @@ build-linux: lint
 		-o maps-server-linux-$(LINUX_ARCH) ./cmd/maps-server
 
 test: lint
-	go test -v ./...
+	CGO_ENABLED=1 go test -tags fts5 -v ./...
 
 lint:
 	@echo "Running gofmt..."
