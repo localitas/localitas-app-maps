@@ -44,13 +44,11 @@ const (
 	basemapFailed     = "failed"
 )
 
-// The managed files a basemap is kept as are Localitas's own, in its folder
-// Maps: the family's, not one person's, and kept when the person who
-// installed it leaves.
-const (
-	basemapOwner  = "system:localitas"
-	basemapFolder = "Maps"
-)
+// The managed files a basemap is kept as are the app's own (client.AppFiles),
+// in its folder Maps: the family's, not one person's, kept when the person
+// who installed it leaves, reached with the app's own token and no role, and
+// moved to the trash when the app is uninstalled.
+const basemapFolder = "Maps"
 
 // BasemapRegion is a region a family installed or is installing.
 type BasemapRegion struct {
@@ -167,31 +165,10 @@ func (s *Store) deleteRegion(ctx context.Context, id string) error {
 	return err
 }
 
-// managedFiles keeps the basemap's archives in the cluster's managed
-// storage through the filesystem's node API, as core's apps do
-// (base.HTTPManagedFileClient), naming the owner they are kept for.
-type managedFiles struct {
-	c *client.Client
-}
-
-// create stores the size bytes of r as a new file named name in Localitas's
-// folder Maps, a free variant of the name where it is taken.
-func (m managedFiles) create(ctx context.Context, name string, r io.ReaderAt, size int64) (*client.FileNode, error) {
-	q := url.Values{"owner_id": {basemapOwner}, "folder": {basemapFolder}, "name": {name}, "conflict": {"rename"}}
-	var out client.FileNode
-	if err := m.c.Send(ctx, http.MethodPost, "/apps/filesystem/api/nodes?"+q.Encode(), "application/octet-stream", io.NewSectionReader(r, 0, size), &out); err != nil {
-		return nil, err
-	}
-	if out.ID == "" {
-		return nil, errors.New("core stored the basemap but named no file ID")
-	}
-	return &out, nil
-}
-
-// remove moves file id to its owner's trash; a file gone already is no
-// error.
-func (m managedFiles) remove(ctx context.Context, id string) error {
-	err := m.c.Do(ctx, http.MethodDelete, "/apps/filesystem/api/nodes/"+url.PathEscape(id)+"?owner_id="+url.QueryEscape(basemapOwner), nil, nil)
+// removeFile moves the app's file id to its trash; a file gone already is
+// no error.
+func removeFile(ctx context.Context, files *client.AppFiles, id string) error {
+	err := files.Remove(ctx, id)
 	var apiErr *client.APIError
 	if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
 		return nil
@@ -199,47 +176,13 @@ func (m managedFiles) remove(ctx context.Context, id string) error {
 	return err
 }
 
-type byteRangeKey struct{}
-
-type byteRange struct{ off, n int64 }
-
-// rangedTransport asks for the byte range its request's context carries,
-// and takes only the 206 of exactly those bytes: core's answer of a whole
-// file to a part asked for is an error, not bytes at the wrong place.
-type rangedTransport struct{ base http.RoundTripper }
-
-func (t rangedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	rg, ok := req.Context().Value(byteRangeKey{}).(byteRange)
-	if !ok {
-		return t.base.RoundTrip(req)
-	}
-	req = req.Clone(req.Context())
-	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", rg.off, rg.off+rg.n-1))
-	resp, err := t.base.RoundTrip(req)
-	if err != nil || resp.StatusCode >= 400 {
-		return resp, err
-	}
-	start, _, ok := parseContentRange(resp.Header.Get("Content-Range"))
-	if resp.StatusCode != http.StatusPartialContent || !ok || start != rg.off {
-		resp.Body.Close()
-		return nil, fmt.Errorf("asked core for bytes %d-%d of %s, it answered %d %q", rg.off, rg.off+rg.n-1, req.URL.Path, resp.StatusCode, resp.Header.Get("Content-Range"))
-	}
-	return resp, nil
-}
-
-var rangedHTTP = func() *http.Client {
-	base := http.DefaultTransport.(*http.Transport).Clone()
-	base.ResponseHeaderTimeout = time.Minute
-	return &http.Client{Transport: rangedTransport{base: base}}
-}()
-
-// fileBytes reads a managed file's bytes by ID through the filesystem API,
-// from whichever node holds them, a range at a time.
+// fileBytes reads the app's file by its ID, from whichever node holds its
+// bytes, a range at a time.
 type fileBytes struct {
-	ctx  context.Context
-	c    *client.Client
-	id   string
-	size int64
+	ctx   context.Context
+	files *client.AppFiles
+	id    string
+	size  int64
 }
 
 func (f fileBytes) ReadAt(p []byte, off int64) (int, error) {
@@ -247,9 +190,8 @@ func (f fileBytes) ReadAt(p []byte, off int64) (int, error) {
 		return 0, io.EOF
 	}
 	n := min(int64(len(p)), f.size-off)
-	ctx := context.WithValue(f.ctx, byteRangeKey{}, byteRange{off: off, n: n})
 	w := &sliceWriter{b: p[:n]}
-	if _, err := f.c.Download(ctx, "/apps/filesystem/managed/"+url.PathEscape(f.id), w); err != nil {
+	if _, err := f.files.ReadRange(f.ctx, f.id, off, n, w); err != nil {
 		return w.n, err
 	}
 	if int64(w.n) < n {
@@ -473,10 +415,10 @@ func (a *App) installRegion(ctx context.Context, b *BasemapRegion) error {
 		return err
 	}
 	var file *client.FileNode
-	files := managedFiles{c: a.client}
+	files := a.client.AppFiles()
 	err = extractRetry.do(ctx, func() error {
 		var err error
-		file, err = files.create(ctx, regionFileName(b.Name), f, size)
+		file, err = files.Create(ctx, basemapFolder, regionFileName(b.Name), io.NewSectionReader(f, 0, size))
 		if client.IsRefused(err) {
 			return finalError{err}
 		}
@@ -486,12 +428,12 @@ func (a *App) installRegion(ctx context.Context, b *BasemapRegion) error {
 		return fmt.Errorf("store the region in the cluster: %w", err)
 	}
 	if file.Hash != "" && file.Hash != hash {
-		files.remove(context.WithoutCancel(ctx), file.ID)
+		removeFile(context.WithoutCancel(ctx), files, file.ID)
 		return fmt.Errorf("core stored the region with hash %s; its bytes hash to %s", file.Hash, hash)
 	}
 	ok, err := a.Store.finishRegion(context.WithoutCancel(ctx), b.ID, file, size, hash)
 	if err != nil || !ok {
-		files.remove(context.WithoutCancel(ctx), file.ID)
+		removeFile(context.WithoutCancel(ctx), files, file.ID)
 		if err == nil {
 			err = errors.New("the install was ended before it finished")
 		}
@@ -541,7 +483,7 @@ func (a *App) removeRegion(ctx context.Context, b *BasemapRegion) error {
 	}
 	a.basemaps.mu.Unlock()
 	if b.FileID != "" {
-		if err := (managedFiles{c: a.client}).remove(ctx, b.FileID); err != nil {
+		if err := removeFile(ctx, a.client.AppFiles(), b.FileID); err != nil {
 			return err
 		}
 	}
@@ -750,6 +692,6 @@ func (h *handler) handleBasemapFile(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("ETag", `"`+b.FileHash+`"`)
 	// A region's archive never changes: a new install is a new region.
 	w.Header().Set("Cache-Control", "private, max-age=86400")
-	src := fileBytes{ctx: r.Context(), c: h.app.client.WithHTTPClient(rangedHTTP), id: b.FileID, size: b.FileSize}
+	src := fileBytes{ctx: r.Context(), files: h.app.client.AppFiles(), id: b.FileID, size: b.FileSize}
 	http.ServeContent(w, r, "", time.Unix(b.UpdatedAt, 0).UTC(), io.NewSectionReader(src, 0, b.FileSize))
 }

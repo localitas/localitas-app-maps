@@ -19,9 +19,14 @@ import (
 	client "github.com/localitas/localitas-go"
 )
 
+// testAppID is the ID core gave the app in these tests: its own files are
+// kept in the area app:<it>.
+const testAppID = "app_01KMAPSTEST0000000000000000"
+
 // coreFiles stands in for core's filesystem node API, which a unit test
-// cannot run: files made in a folder for an owner, served by ID with Range
-// as core serves them (http.ServeContent), and moved to the trash.
+// cannot run: files made in a folder of the app's own area, served by ID
+// with Range as core serves them (http.ServeContent), and moved to the
+// trash; a request naming another area finds nothing.
 type coreFiles struct {
 	*httptest.Server
 	mu      sync.Mutex
@@ -35,9 +40,19 @@ func serveCoreFiles(t *testing.T) *coreFiles {
 	t.Helper()
 	c := &coreFiles{files: map[string][]byte{}}
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /apps/filesystem/api/nodes", func(w http.ResponseWriter, r *http.Request) {
+	ownArea := func(w http.ResponseWriter, r *http.Request) bool {
 		if r.Header.Get("Authorization") != "Bearer lt_app" {
 			http.Error(w, "no token", http.StatusUnauthorized)
+			return false
+		}
+		if r.URL.Query().Get("owner_id") != "app:"+testAppID {
+			http.NotFound(w, r)
+			return false
+		}
+		return true
+	}
+	mux.HandleFunc("POST /apps/filesystem/api/nodes", func(w http.ResponseWriter, r *http.Request) {
+		if !ownArea(w, r) {
 			return
 		}
 		b, _ := io.ReadAll(r.Body)
@@ -51,7 +66,10 @@ func serveCoreFiles(t *testing.T) *coreFiles {
 		w.WriteHeader(http.StatusCreated)
 		json.NewEncoder(w).Encode(client.FileNode{ID: id, Name: r.URL.Query().Get("name"), Size: int64(len(b)), Hash: hex.EncodeToString(sum[:]), OwnerID: r.URL.Query().Get("owner_id")})
 	})
-	mux.HandleFunc("GET /apps/filesystem/managed/{id}", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /apps/filesystem/api/nodes/{id}/content", func(w http.ResponseWriter, r *http.Request) {
+		if !ownArea(w, r) {
+			return
+		}
 		c.mu.Lock()
 		b, ok := c.files[r.PathValue("id")]
 		c.mu.Unlock()
@@ -62,9 +80,12 @@ func serveCoreFiles(t *testing.T) *coreFiles {
 		http.ServeContent(w, r, "region.pmtiles", time.Unix(1_700_000_000, 0), bytes.NewReader(b))
 	})
 	mux.HandleFunc("DELETE /apps/filesystem/api/nodes/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if !ownArea(w, r) {
+			return
+		}
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		if _, ok := c.files[r.PathValue("id")]; !ok || r.URL.Query().Get("owner_id") != basemapOwner {
+		if _, ok := c.files[r.PathValue("id")]; !ok {
 			http.NotFound(w, r)
 			return
 		}
@@ -96,6 +117,7 @@ type basemapApp struct {
 
 func newBasemapApp(t *testing.T) *basemapApp {
 	t.Helper()
+	t.Setenv(client.AppIDVar, testAppID)
 	core := serveCoreFiles(t)
 	build := serveBuild(t, readFixture(t))
 	list := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -112,9 +134,9 @@ func newBasemapApp(t *testing.T) *basemapApp {
 	mux := http.NewServeMux()
 	a.RegisterRoutes(mux)
 	return &basemapApp{app: a, mux: mux, core: core, build: build,
-		admin:  signer.Token(client.TokenInfo{UserID: "u-admin", Email: "admin@test.local", Permission: "admin"}),
-		writer: signer.Token(client.TokenInfo{UserID: "u-writer", Email: "writer@test.local", Permission: "write"}),
-		reader: signer.Token(client.TokenInfo{UserID: "u-reader", Email: "reader@test.local", Permission: "read"}),
+		admin:  signer.Token(client.TokenInfo{UserID: "u-admin", Email: "admin@test.local", Permission: "admin", Audience: "app:" + testAppID}),
+		writer: signer.Token(client.TokenInfo{UserID: "u-writer", Email: "writer@test.local", Permission: "write", Audience: "app:" + testAppID}),
+		reader: signer.Token(client.TokenInfo{UserID: "u-reader", Email: "reader@test.local", Permission: "read", Audience: "app:" + testAppID}),
 	}
 }
 
@@ -160,7 +182,7 @@ func (b *basemapApp) status(t *testing.T) BasemapStatus {
 var scilly = InstallRequest{Name: "Scilly", MinLon: -6.32, MinLat: 49.905, MaxLon: -6.28, MaxLat: 49.935, MaxZoom: 14}
 
 // An admin installs the area on screen: the app cuts it out of the newest
-// Protomaps build, keeps it as Localitas's own file in its folder Maps,
+// Protomaps build, keeps it as the app's own file in its folder Maps,
 // held by ID, and the page draws it, read from the app; the region before
 // it goes to the trash once the new one is installed.
 func TestBasemap_InstallKeepsTheRegionInTheClusterAndThePageDrawsIt(t *testing.T) {
@@ -182,8 +204,8 @@ func TestBasemap_InstallKeepsTheRegionInTheClusterAndThePageDrawsIt(t *testing.T
 	if int64(len(stored)) != got.FileSize || hex.EncodeToString(sum[:]) != got.FileHash {
 		t.Errorf("core holds %d bytes for %s; the region records %d bytes, hash %s", len(stored), got.FileID, got.FileSize, got.FileHash)
 	}
-	if made := b.core.made[0]; made.Get("owner_id") != basemapOwner || made.Get("folder") != basemapFolder || made.Get("name") != "Scilly.pmtiles" || made.Get("conflict") != "rename" {
-		t.Errorf("the file was made with %v; want Localitas's, in Maps, named Scilly.pmtiles", made)
+	if made := b.core.made[0]; made.Get("owner_id") != "app:"+testAppID || made.Get("folder") != basemapFolder || made.Get("name") != "Scilly.pmtiles" || made.Get("conflict") != "rename" {
+		t.Errorf("the file was made with %v; want the app's own, in Maps, named Scilly.pmtiles", made)
 	}
 	_, tiles := archiveTiles(t, stored)
 	if len(tiles) == 0 {
