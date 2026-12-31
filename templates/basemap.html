@@ -1,0 +1,43 @@
+{{define "basemap.html"}}
+<div id="basemap-panel" class="basemap-panel"{{if .Watching}} hx-get="api/basemap?watch={{.Latest.ID}}" hx-trigger="every 2s" hx-swap="outerHTML"{{end}}>
+    {{with .Installed}}
+    <div class="basemap-line" id="basemap-installed" data-region-id="{{.ID}}">
+        <strong>{{.Name}}</strong> is on this map: zoom {{.MinZoom}} to {{.MaxZoom}}, {{bytes .FileSize}}, kept in the cluster's files (Localitas › Maps).
+    </div>
+    {{if $.Admin}}
+    <button type="button" class="btn" hx-delete="api/basemap/{{.ID}}" hx-target="#basemap-panel" hx-swap="outerHTML">Remove {{.Name}}</button>
+    {{end}}
+    {{else}}
+    <div class="basemap-line">No region is installed: the map's tiles come from openstreetmap.org, which needs the internet.</div>
+    {{end}}
+    {{with .Latest}}
+    {{if eq .Status "installing"}}
+    <div class="basemap-line" id="basemap-installing">
+        Installing <strong>{{.Name}}</strong>: {{if .BytesTotal}}{{bytes .BytesDone}} of {{bytes .BytesTotal}}{{else}}reading the build's directories{{end}}
+        <progress max="100" value="{{.Percent}}"></progress>
+    </div>
+    {{if $.Admin}}
+    <button type="button" class="btn" hx-delete="api/basemap/{{.ID}}" hx-target="#basemap-panel" hx-swap="outerHTML">Stop</button>
+    {{end}}
+    {{else if eq .Status "failed"}}
+    <div class="basemap-line basemap-error" id="basemap-failed">Installing <strong>{{.Name}}</strong> failed: {{.Error}}</div>
+    {{end}}
+    {{end}}
+    {{with .Refused}}<div class="basemap-line basemap-error" id="basemap-refused">{{.}}</div>{{end}}
+    {{if .Admin}}
+    <form class="basemap-form" hx-post="api/basemap" hx-target="#basemap-panel" hx-swap="outerHTML" hx-vals="js:{...basemapView()}">
+        <input type="text" name="name" placeholder="Region name, e.g. Home" required>
+        <label>Detail
+            <select name="max_zoom">
+                <option value="10">Towns and main roads (smallest)</option>
+                <option value="12">Neighbourhoods</option>
+                <option value="14" selected>Streets</option>
+                <option value="15">Buildings and paths (largest)</option>
+            </select>
+        </label>
+        <input type="url" name="source" placeholder="Build to cut from (blank: Protomaps' newest daily build)">
+        <button type="submit" class="btn btn-primary">Install the area on screen</button>
+    </form>
+    {{end}}
+</div>
+{{end}}

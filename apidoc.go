@@ -36,6 +36,29 @@ var MapsAPIDoc = client.APISpec{
 			},
 			Response: &client.APIBody{ContentType: "application/json", Example: `{"from":{"name":"...","lat":37.77,"lon":-122.41},"to":{"name":"...","lat":37.33,"lon":-121.89},"mode":"car","distance":"48.2 mi","duration":"52 min","steps":[{"instruction":"Start on Market St","distance":"0.3 mi"}],"route_coords":[[37.77,-122.41],[37.33,-121.89]]}`},
 		},
+		{
+			Method:   "GET",
+			Path:     "/api/basemap",
+			Summary:  "The offline basemap: the region the map draws, and the newest install asked for when it is another",
+			Response: &client.APIBody{ContentType: "application/json", Example: `{"installed":{"id":"01KD...","name":"Home","min_lon":-6.33,"min_lat":49.9,"max_lon":-6.27,"max_lat":49.94,"min_zoom":0,"max_zoom":14,"source_url":"https://build.protomaps.com/20261230.pmtiles","status":"installed","bytes_done":282318,"bytes_total":282318,"file_id":"01KD...","file_size":282318,"file_hash":"9f2c...","created_at":1798700000,"updated_at":1798700060},"latest":null}`},
+		},
+		{
+			Method:      "POST",
+			Path:        "/api/basemap",
+			Summary:     "Install a region of the basemap (admin): cut from a Protomaps build and kept as a managed file of the cluster",
+			RequestBody: &client.APIBody{ContentType: "application/json", Example: `{"name":"Home","min_lon":-6.33,"min_lat":49.9,"max_lon":-6.27,"max_lat":49.94,"max_zoom":14,"source":""}`},
+			Response:    &client.APIBody{ContentType: "application/json", Example: `{"installed":null,"latest":{"id":"01KD...","name":"Home","status":"installing","bytes_done":0,"bytes_total":0}}`},
+		},
+		{
+			Method:  "DELETE",
+			Path:    "/api/basemap/{id}",
+			Summary: "Remove a region (admin), or stop its install: its file goes to the trash and the map draws OpenStreetMap's tiles again",
+		},
+		{
+			Method:  "GET",
+			Path:    "/basemaps/{id}.pmtiles",
+			Summary: "An installed region's PMTiles archive, served by HTTP Range requests (206, If-Range, 416), its ETag the bytes' SHA-256",
+		},
 	},
 }
 

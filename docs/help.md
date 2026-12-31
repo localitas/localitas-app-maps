@@ -17,6 +17,39 @@ GET | /api/directions?from={addr}&to={addr}&mode={mode} | Turn-by-turn direction
 GET | /api/poi/search?q={query}&category={cat} | Search nearby POIs
 GET | /api/poi/autocomplete?q={prefix} | Autocomplete POI names
 POST | /api/poi/import | Import POI data from OpenStreetMap
+GET | /api/basemap | The offline basemap's region and any install under way
+POST | /api/basemap | Install a region of the basemap (admin)
+DELETE | /api/basemap/{id} | Remove a region, or stop its install (admin)
+GET | /basemaps/{id}.pmtiles | An installed region's tiles, by HTTP Range requests
+
+## Offline Map
+
+Until a region is installed, the map's tiles come from openstreetmap.org, straight to your browser, so the map needs the internet. Install your family's region once and the map draws it from your own cluster, with no internet at all.
+
+To install a region (admins):
+
+1. Move and zoom the map until the area you want fills the screen.
+2. Open **Offline map** under the search boxes.
+3. Name the region (for example, Home) and choose the detail: towns and main roads, neighbourhoods, streets, or buildings and paths. Each step of detail makes the region about four times larger.
+4. Choose **Install the area on screen**.
+
+The app cuts the area out of the newest [Protomaps](https://docs.protomaps.com/basemaps/downloads) daily world build, the way `pmtiles extract --bbox --maxzoom` does: it reads only the bytes of your area, a range at a time. A dropped connection is picked up from the byte it stopped at, and the panel shows how much has arrived. A city at street detail is tens of megabytes; a whole country is gigabytes.
+
+The finished region is kept as a file of the cluster, **Localitas › Maps › <name>.pmtiles**, so it is replicated and backed up like any other file. Everyone's map then draws it. Installing another region replaces it, and the old file goes to the trash. **Remove** goes back to openstreetmap.org's tiles.
+
+An admin can give another build to cut from, the URL of any clustered PMTiles archive served with byte ranges (a copy kept on your own server, say).
+
+The map data is © OpenStreetMap contributors, under the Open Database License, as the map's corner says.
+
+```bash
+# Install a region with the API (admin)
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"name":"Home","min_lon":-6.33,"min_lat":49.90,"max_lon":-6.27,"max_lat":49.94,"max_zoom":14}' \
+  $CORE_URL/apps/ext/maps/api/basemap
+
+# See how far it is
+curl -H "Authorization: Bearer $TOKEN" $CORE_URL/apps/ext/maps/api/basemap
+```
 
 ## Geocoding
 

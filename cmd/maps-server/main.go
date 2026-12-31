@@ -93,6 +93,9 @@ func serveAction(ctx context.Context, cmd *cli.Command) error {
 		return fmt.Errorf("init store: %w", err)
 	}
 	defer a.Store.Close()
+	if err := a.ResumeInstalls(ctx); err != nil {
+		logger.Warn("an install of the basemap not resumed", "error", err)
+	}
 
 	mux := http.NewServeMux()
 	a.RegisterRoutes(mux)

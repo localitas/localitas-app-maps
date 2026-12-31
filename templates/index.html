@@ -9,6 +9,8 @@
     <script src="static/lib/lucide@1.96.0/lucide.min.js"></script>
     <link rel="stylesheet" href="static/lib/leaflet@1.9.4/leaflet.css">
     <script src="static/lib/leaflet@1.9.4/leaflet.js"></script>
+    <script src="static/lib/protomaps-leaflet@5.1.0/protomaps-leaflet.js"></script>
+    <script src="static/lib/htmx.org@2.0.4/htmx.min.js"></script>
     <style>
         :root {
             --color-bg-base: #fcfbfe; --color-bg-elevated: #f0eef7;
@@ -75,11 +77,19 @@
         .dir-step-dist { color: var(--color-text-secondary); font-size: 0.75rem; white-space: nowrap; }
         .close-btn { background: none; border: none; cursor: pointer; color: var(--color-text-secondary); padding: 0.25rem; }
 
+        .basemap { margin-top: 0.375rem; font-size: 0.8125rem; max-width: 18rem; }
+        .basemap summary { cursor: pointer; color: var(--color-text-secondary); }
+        .basemap-panel { display: flex; flex-direction: column; gap: 0.375rem; margin-top: 0.375rem; }
+        .basemap-panel progress { width: 100%; }
+        .basemap-error { color: #e74c3c; }
+        .basemap-form { display: flex; flex-direction: column; gap: 0.375rem; }
+        .basemap-form select { width: 100%; padding: 0.375rem; background: var(--color-bg-base); color: var(--color-text-primary); border: 1px solid var(--color-glass-border); border-radius: 0.5rem; }
+
         #map { flex: 1; }
     </style>
 </head>
 <body>
-    <div id="map"></div>
+    <div id="map"{{with .Basemap}} data-basemap-url="{{.TileURL}}" data-basemap-max-zoom="{{.MaxZoom}}" data-basemap-bounds="{{.MinLat}},{{.MinLon}},{{.MaxLat}},{{.MaxLon}}"{{end}}></div>
 
     <div class="controls glass">
         <div style="position:relative;">
@@ -101,6 +111,10 @@
             <button class="btn" id="refresh-poi-btn" onclick="refreshPOIDatabase()" title="Refresh POI Database" style="flex:1;justify-content:center;"><i data-lucide="database" class="w-4 h-4" style="display:inline"></i> POI Refresh</button>
             <a href="javascript:void(0)" onclick="showDocs()" class="btn" style="text-decoration:none;cursor:pointer;flex:1;justify-content:center;" title="Documentation"><i data-lucide="book-open" class="w-4 h-4" style="display:inline"></i> Docs</a>
         </div>
+        <details class="basemap">
+            <summary>Offline map</summary>
+            <div id="basemap-panel" hx-get="api/basemap" hx-trigger="load" hx-swap="outerHTML"></div>
+        </details>
     </div>
 
     <div class="directions-panel glass" id="directions-panel">
@@ -127,10 +141,31 @@
         const defaultLat = 37.7749, defaultLon = -122.4194;
         const map = L.map('map', {zoomControl: false}).setView([defaultLat, defaultLon], 12);
         L.control.zoom({position: 'topright'}).addTo(map);
-        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-            attribution: '&copy; OpenStreetMap contributors',
-            maxZoom: 19,
-        }).addTo(map);
+        // The family's region, read from the app, once installed; until then
+        // OpenStreetMap's tiles, which a browser may ask for as a person looks.
+        const mapEl = document.getElementById('map');
+        let basemapBounds = null;
+        if (mapEl.dataset.basemapUrl) {
+            const b = mapEl.dataset.basemapBounds.split(',').map(Number);
+            basemapBounds = L.latLngBounds([b[0], b[1]], [b[2], b[3]]);
+            map.fitBounds(basemapBounds);
+            protomapsL.leafletLayer({
+                url: mapEl.dataset.basemapUrl,
+                flavor: window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
+                maxDataZoom: Number(mapEl.dataset.basemapMaxZoom),
+            }).addTo(map);
+        } else {
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                attribution: '&copy; OpenStreetMap contributors',
+                maxZoom: 19,
+            }).addTo(map);
+        }
+
+        // basemapView is the area on screen, which the install form sends.
+        function basemapView() {
+            const v = map.getBounds();
+            return {min_lon: v.getWest(), min_lat: v.getSouth(), max_lon: v.getEast(), max_lat: v.getNorth()};
+        }
 
         let routeLayer = null;
         let markers = [];
@@ -151,7 +186,8 @@
                 function(pos) {
                     userLocation = {lat: pos.coords.latitude, lon: pos.coords.longitude};
                     var params = new URLSearchParams(window.location.search);
-                    if (!params.get('from') && !params.get('to') && !params.get('q')) {
+                    const inRegion = !basemapBounds || basemapBounds.contains([userLocation.lat, userLocation.lon]);
+                    if (inRegion && !params.get('from') && !params.get('to') && !params.get('q')) {
                         map.setView([userLocation.lat, userLocation.lon], 14);
                         var circle = L.circleMarker([userLocation.lat, userLocation.lon], {
                             radius: 8, fillColor: '#4285F4', fillOpacity: 1,
