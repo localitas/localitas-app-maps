@@ -17,7 +17,7 @@ GET | /api/directions?from={addr}&to={addr}&mode={mode} | Turn-by-turn direction
 GET | /api/poi/search?q={query}&category={cat} | Search nearby POIs
 GET | /api/poi/autocomplete?q={prefix} | Autocomplete POI names
 POST | /api/poi/import | Import POI data from OpenStreetMap
-GET | /api/basemap | The offline basemap's region and any install under way
+GET | /api/basemap?wait={id}&timeout={30s} | The offline basemap's region and any install under way; with wait, once that install ended
 POST | /api/basemap | Install a region of the basemap (admin)
 DELETE | /api/basemap/{id} | Remove a region, or stop its install (admin)
 GET | /basemaps/{id}.pmtiles | An installed region's tiles, by HTTP Range requests
@@ -49,6 +49,9 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 
 # See how far it is
 curl -H "Authorization: Bearer $TOKEN" $CORE_URL/apps/ext/maps/api/basemap
+
+# Wait, up to 30 seconds a call, for install <id> to end
+curl -H "Authorization: Bearer $TOKEN" "$CORE_URL/apps/ext/maps/api/basemap?wait=<id>&timeout=30s"
 ```
 
 ## Geocoding

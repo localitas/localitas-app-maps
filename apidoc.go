@@ -37,9 +37,13 @@ var MapsAPIDoc = client.APISpec{
 			Response: &client.APIBody{ContentType: "application/json", Example: `{"from":{"name":"...","lat":37.77,"lon":-122.41},"to":{"name":"...","lat":37.33,"lon":-121.89},"mode":"car","distance":"48.2 mi","duration":"52 min","steps":[{"instruction":"Start on Market St","distance":"0.3 mi"}],"route_coords":[[37.77,-122.41],[37.33,-121.89]]}`},
 		},
 		{
-			Method:   "GET",
-			Path:     "/api/basemap",
-			Summary:  "The offline basemap: the region the map draws, and the newest install asked for when it is another",
+			Method:  "GET",
+			Path:    "/api/basemap",
+			Summary: "The offline basemap: the region the map draws, and the newest install asked for when it is another",
+			QueryParams: []client.APIParam{
+				{Name: "wait", Type: "string", Description: "A region's ID: answer once its install ended (a long poll)"},
+				{Name: "timeout", Type: "string", Description: "How long wait waits, such as 30s (the default; at most 1m)"},
+			},
 			Response: &client.APIBody{ContentType: "application/json", Example: `{"installed":{"id":"01KD...","name":"Home","min_lon":-6.33,"min_lat":49.9,"max_lon":-6.27,"max_lat":49.94,"min_zoom":0,"max_zoom":14,"source_url":"https://build.protomaps.com/20261230.pmtiles","status":"installed","bytes_done":282318,"bytes_total":282318,"file_id":"01KD...","file_size":282318,"file_hash":"9f2c...","created_at":1798700000,"updated_at":1798700060},"latest":null}`},
 		},
 		{

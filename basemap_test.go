@@ -408,6 +408,47 @@ func TestBasemap_AnInstallTheAppStoppedInIsResumed(t *testing.T) {
 	}
 }
 
+// A status call waiting on an install answers when it ends, as a long poll
+// does, or at its timeout with the install still running; a wait on a
+// region no install runs for answers at once.
+func TestBasemap_AStatusCallWaitsForTheInstallToEnd(t *testing.T) {
+	b := newBasemapApp(t)
+	b.build.hold = make(chan struct{})
+	body, _ := json.Marshal(scilly)
+	w := b.call("POST", "/api/basemap", b.admin, bytes.NewReader(body), "Content-Type", "application/json")
+	var started BasemapStatus
+	if w.Code != http.StatusAccepted || json.Unmarshal(w.Body.Bytes(), &started) != nil || started.Latest == nil {
+		t.Fatalf("install: %d %s", w.Code, w.Body)
+	}
+	id := started.Latest.ID
+	status := func(query string) BasemapStatus {
+		w := b.call("GET", "/api/basemap?"+query, b.reader, nil)
+		var st BasemapStatus
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &st) != nil {
+			t.Fatalf("status ?%s: %d %s", query, w.Code, w.Body)
+		}
+		return st
+	}
+	begun := time.Now()
+	if st := status("wait=" + id + "&timeout=100ms"); st.Latest == nil || st.Latest.Status != basemapInstalling || time.Since(begun) < 100*time.Millisecond {
+		t.Fatalf("a wait that timed out after %v answered %+v", time.Since(begun), st.Latest)
+	}
+	begun = time.Now()
+	if st := status("wait=NOT-RUNNING&timeout=10s"); time.Since(begun) > 5*time.Second || st.Latest == nil {
+		t.Fatalf("a wait on no running install took %v", time.Since(begun))
+	}
+	answered := make(chan BasemapStatus)
+	go func() { answered <- status("wait=" + id + "&timeout=30s") }()
+	close(b.build.hold)
+	st := <-answered
+	if st.Installed == nil || st.Installed.ID != id {
+		t.Fatalf("the wait answered before the install ended: %+v / %+v", st.Installed, st.Latest)
+	}
+	if w := b.call("GET", "/api/basemap?wait="+id+"&timeout=soon", b.reader, nil); w.Code != http.StatusBadRequest {
+		t.Errorf("a timeout that is no duration: %d", w.Code)
+	}
+}
+
 func TestRegionFileName(t *testing.T) {
 	for in, want := range map[string]string{"Home": "Home.pmtiles", "a/b\\c:d": "a-b-c-d.pmtiles", " ..hidden. ": "hidden.pmtiles", "tab\there": "tab-here.pmtiles"} {
 		if got := regionFileName(in); got != want {

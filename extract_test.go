@@ -66,7 +66,8 @@ func archiveTiles(t *testing.T, b []byte) (pmHeader, map[uint64][]byte) {
 // buildServer serves archive b as a build server does: byte ranges, If-Range
 // on its ETag. cutAfter, when set, makes it drop its connection after that
 // many bytes of its cutRequest'th answer; changeAfter, when set, makes it
-// another build after that many answers.
+// another build after that many answers; hold, when set, holds its answers
+// from the third, the tiles', until it is closed.
 type buildServer struct {
 	*httptest.Server
 	b           []byte
@@ -74,6 +75,7 @@ type buildServer struct {
 	cutRequest  int32
 	cutAfter    int
 	changeAfter int32
+	hold        chan struct{}
 	requests    atomic.Int32
 	mu          sync.Mutex
 	asked       []http.Header
@@ -88,6 +90,9 @@ func serveBuild(t *testing.T, b []byte) *buildServer {
 		s.mu.Lock()
 		s.asked = append(s.asked, r.Header.Clone())
 		s.mu.Unlock()
+		if s.hold != nil && n >= 3 {
+			<-s.hold
+		}
 		if s.changeAfter > 0 && n > s.changeAfter {
 			s.etag.Store(`"build-2"`)
 		}

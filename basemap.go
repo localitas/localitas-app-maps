@@ -280,7 +280,27 @@ func (w *sliceWriter) Write(p []byte) (int, error) {
 type basemaps struct {
 	mu     sync.Mutex
 	cancel map[string]context.CancelFunc
-	wg     sync.WaitGroup
+	// ended is closed when the install of its region ends.
+	ended map[string]chan struct{}
+	wg    sync.WaitGroup
+}
+
+// awaitInstall waits up to timeout for this app's install of region id to
+// end; an install it is not running has ended.
+func (a *App) awaitInstall(ctx context.Context, id string, timeout time.Duration) {
+	a.basemaps.mu.Lock()
+	ended, ok := a.basemaps.ended[id]
+	a.basemaps.mu.Unlock()
+	if !ok {
+		return
+	}
+	t := time.NewTimer(timeout)
+	defer t.Stop()
+	select {
+	case <-ended:
+	case <-t.C:
+	case <-ctx.Done():
+	}
 }
 
 // newestBuild is the URL of Protomaps' newest daily planet build.
@@ -377,8 +397,11 @@ func (a *App) runInstall(ctx context.Context, b *BasemapRegion) {
 	}
 	if a.basemaps.cancel == nil {
 		a.basemaps.cancel = map[string]context.CancelFunc{}
+		a.basemaps.ended = map[string]chan struct{}{}
 	}
 	a.basemaps.cancel[b.ID] = cancel
+	ended := make(chan struct{})
+	a.basemaps.ended[b.ID] = ended
 	a.basemaps.wg.Add(1)
 	a.basemaps.mu.Unlock()
 	go func() {
@@ -386,8 +409,10 @@ func (a *App) runInstall(ctx context.Context, b *BasemapRegion) {
 		defer func() {
 			a.basemaps.mu.Lock()
 			delete(a.basemaps.cancel, b.ID)
+			delete(a.basemaps.ended, b.ID)
 			a.basemaps.mu.Unlock()
 			cancel()
+			close(ended)
 		}()
 		a.install(jobCtx, b)
 	}()
@@ -589,7 +614,25 @@ func (h *handler) writeBasemap(w http.ResponseWriter, r *http.Request, status in
 	}
 }
 
+// maxBasemapWait is the longest a status call waits for an install to end.
+const maxBasemapWait = time.Minute
+
+// handleBasemapStatus answers the basemap; with wait=<region ID> once that
+// region's install ended, or after timeout (30s by default, at most a
+// minute), as a long poll does.
 func (h *handler) handleBasemapStatus(w http.ResponseWriter, r *http.Request) {
+	if id := r.URL.Query().Get("wait"); id != "" {
+		timeout := 30 * time.Second
+		if v := r.URL.Query().Get("timeout"); v != "" {
+			d, err := time.ParseDuration(v)
+			if err != nil || d <= 0 {
+				writeErr(w, r, http.StatusBadRequest, "timeout %q is not a duration such as 30s", v)
+				return
+			}
+			timeout = min(d, maxBasemapWait)
+		}
+		h.app.awaitInstall(r.Context(), id, timeout)
+	}
 	st, err := h.app.basemapStatus(r.Context())
 	if err != nil {
 		writeErr(w, r, http.StatusInternalServerError, "%v", err)
