@@ -46,6 +46,8 @@ func TestAssets_TheIndexPageLoadsOnlyFromTheApp(t *testing.T) {
 		"static/lib/leaflet@1.9.4/leaflet.js",
 		"static/lib/leaflet@1.9.4/images/layers.png",
 		"static/lib/leaflet@1.9.4/images/marker-icon.png",
+		"static/lib/protomaps-leaflet@5.1.0/protomaps-leaflet.js",
+		"static/lib/htmx.org@2.0.4/htmx.min.js",
 	} {
 		if !slices.Contains(loaded, want) {
 			t.Errorf("the page does not load %s from the app; it loads %v", want, loaded)

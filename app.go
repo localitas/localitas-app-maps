@@ -3,7 +3,6 @@ package maps
 import (
 	"context"
 	"fmt"
-	"html/template"
 	"log/slog"
 	"net/http"
 	"time"
@@ -17,6 +16,14 @@ type App struct {
 	Store    *Store
 	BasePath string
 	client   *client.Client
+	basemaps basemaps
+}
+
+// indexPage is what the index page is drawn from: the region the map
+// draws, nil while none is installed.
+type indexPage struct {
+	BasePath string
+	Basemap  *BasemapRegion
 }
 
 func New(c *client.Client, basePath string) *App {
@@ -56,15 +63,19 @@ func (a *App) Install(ctx context.Context) (string, error) {
 }
 
 func (a *App) handleIndex(w http.ResponseWriter, r *http.Request) {
-	tmpl, err := template.ParseFS(TemplatesFS, "templates/index.html")
-	if err != nil {
-		logger.Error("index template error", "error", err)
-		http.Error(w, "template error", http.StatusInternalServerError)
-		return
+	page := indexPage{BasePath: a.BasePath}
+	if a.Store != nil {
+		installed, err := a.Store.installedRegion(r.Context())
+		if err != nil {
+			logger.Warn("installed basemap not read; the page draws OpenStreetMap's tiles", "error", err)
+		}
+		page.Basemap = installed
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
-	tmpl.ExecuteTemplate(w, "index.html", map[string]string{"BasePath": a.BasePath})
+	if err := pageTemplates.ExecuteTemplate(w, "index.html", page); err != nil {
+		logger.Error("index template error", "error", err)
+	}
 }
 
 func (a *App) RegisterRoutes(mux *http.ServeMux) {
@@ -84,6 +95,13 @@ func (a *App) RegisterRoutes(mux *http.ServeMux) {
 	user("GET /api/directions", h.handleDirections)
 	user("GET /api/poi/search", h.handlePOISearch)
 	user("GET /api/poi/autocomplete", h.handlePOIAutocomplete)
+	// The basemap: every person's map reads it; installing or removing a
+	// region, which sets every person's map and keeps a file in the
+	// cluster, is an admin's.
+	user("GET /api/basemap", h.handleBasemapStatus)
+	user("GET /basemaps/{file}", h.handleBasemapFile)
+	user("POST /api/basemap", client.RequireScopeFunc(client.ScopeAdmin, h.handleBasemapInstall))
+	user("DELETE /api/basemap/{id}", client.RequireScopeFunc(client.ScopeAdmin, h.handleBasemapRemove))
 	importAsWriter := client.AuthMiddleware(client.RequireScopeFunc(client.ScopeWrite, h.handlePOIImport))
 	mux.HandleFunc("POST /api/poi/import", func(w http.ResponseWriter, r *http.Request) {
 		if client.IsSystemRequest(r) {
