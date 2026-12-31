@@ -76,6 +76,8 @@ type buildServer struct {
 	cutAfter    int
 	changeAfter int32
 	hold        chan struct{}
+	held        chan struct{}
+	heldOnly    sync.Once
 	requests    atomic.Int32
 	mu          sync.Mutex
 	asked       []http.Header
@@ -83,7 +85,7 @@ type buildServer struct {
 
 func serveBuild(t *testing.T, b []byte) *buildServer {
 	t.Helper()
-	s := &buildServer{b: b}
+	s := &buildServer{b: b, held: make(chan struct{})}
 	s.etag.Store(`"build-1"`)
 	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n := s.requests.Add(1)
@@ -91,6 +93,7 @@ func serveBuild(t *testing.T, b []byte) *buildServer {
 		s.asked = append(s.asked, r.Header.Clone())
 		s.mu.Unlock()
 		if s.hold != nil && n >= 3 {
+			s.heldOnly.Do(func() { close(s.held) })
 			<-s.hold
 		}
 		if s.changeAfter > 0 && n > s.changeAfter {
@@ -106,6 +109,9 @@ func serveBuild(t *testing.T, b []byte) *buildServer {
 	t.Cleanup(s.Close)
 	return s
 }
+
+// heldOnce is closed once the build holds its first request.
+func (s *buildServer) heldOnce() <-chan struct{} { return s.held }
 
 func (s *buildServer) headers() []http.Header {
 	s.mu.Lock()
